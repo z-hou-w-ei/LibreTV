@@ -438,7 +438,7 @@ export function LiveChannelList({ channels, groups, currentUrl, onSelect, onFilt
         )}
       </div>
 
-      {/* 频道/分组列表（容器可聚焦，↑↓/Enter 光标导航） */}
+{/* 频道/分组列表（容器可聚焦，↑↓/Enter 光标导航） */}
       <div
         ref={listRef}
         data-channel-list
