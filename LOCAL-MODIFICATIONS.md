@@ -1,7 +1,7 @@
 # LibreTV 本地个性化修改记录（LOCAL-MODIFICATIONS.md）
 
 > **用途**：记录 2026-10-20 在本机部署 LibreTV 时做的全部个性化修改，作为升级/更新（git pull）后重新应用补丁、排查功能丢失的对照清单。
-> 项目来源：https://github.com/LibreSpark/LibreTV ｜ 本地版本：v2.19.5 ｜ 部署目录：`C:\Hack APP\LibreTV`
+> 项目来源：https://github.com/LibreSpark/LibreTV ｜ 本地版本：**v2.24.3**（2026-12-12 从 v2.19.5 升级）｜ 部署目录：`C:\Hack APP\LibreTV`
 >
 > **🌐 本机个性化修改的公开备份（GitHub fork）**：https://github.com/z-hou-w-ei/LibreTV
 > 本地已配置两个远程仓库：`origin` = 上游 LibreSpark/LibreTV（拉取更新用）、`fork` = 本 fork（推送本地修改用）。同步上游的完整流程见 §5。
@@ -17,8 +17,8 @@
 | `src/components/auth.tsx` | 源码补丁 | 前端永不弹登录/配置密码框 | ⚠️ 可能冲突，需重新应用 |
 | `src/lib/proxy-handlers.ts` | 源码补丁 | 流代理 m3u8 读取防崩溃（客户端断开不击穿进程） | ⚠️ 可能冲突，需重新应用 |
 | `src/app/api/live/probe/route.ts` | 源码补丁 | 直播测活 m3u8 读取防崩溃 | ⚠️ 可能冲突，需重新应用 |
-| `src/components/live-channel-list.tsx` | 源码补丁 | 直播分组标签条由横向滑动改为自动换行（全部分组一次显示，无需左右滑动） | ⚠️ 可能冲突，需重新应用 |
-| `src/components/live-player.tsx` | 源码补丁 | 直播换台复用同一 video 元素切换源、不重建播放器（保持 Edge 画中画不暂停，详见 §2.4） | ⚠️ 可能冲突，需重新应用 |
+| `src/components/live-channel-list.tsx` | 源码补丁 | ~~直播分组标签条改为自动换行（保留并排标签条）~~ **上游 2.23.x 已改为纵向折叠手风琴（分组全列表可见、可键盘导航、虚拟滚动），效果等价且更好，本地补丁在 2.24.3 升级时移除** | ✅ 已由上游实现，无需再打 |
+| `src/components/live-player.tsx` | 源码补丁 | 直播换台复用同一 video 元素切换源、不重建播放器（保持 Edge 画中画不暂停，详见 §2.5） | ⚠️ 可能冲突，需重新应用 |
 | `stress_abort_test.py` | 新增文件 | 客户端中断回归压测脚本 | ✅ 未跟踪文件，保留 |
 | `.env` | 本地配置 | 免登录 + 8 点播源 + 2 直播源 + 超时参数 | ✅ 已被 `.gitignore` 排除，不受影响 |
 | `public/intl.m3u` | 新增文件 | 本地国际精选直播源（6 频道） | ✅ 未跟踪文件，保留 |
@@ -127,6 +127,34 @@ Remove-Item "C:\Hack APP\LibreTV\node.exe"
 
 **验证记录**（模拟"拷到其他电脑"）：静默安装到 `C:\Hack APP\TestInstall` → 内容完整（node.exe/.next/node_modules/.env/脚本/桌面快捷方式）→ 双击 `LibreTV.bat` 启动：捆绑 node 起服务（status 200）、直播解析 368 频道 / 6 分组、Edge 窗口出现 → 关闭全部 LibreTV 窗口 → 2 秒内服务停止、node 与守护进程全部退出。测试安装已卸载、原桌面快捷方式已恢复指向 `C:\Hack APP\LibreTV`。
 
+### 2.7 升级到上游 v2.24.3（2026-12-12）—— 合并记录
+
+v2.19.5 → v2.24.3 跨 5 个小版本、约 60 个上游提交。用 `git rebase origin/main` 把 10 个本地提交整体移到上游最新之上，只有 3 处冲突：
+
+| 冲突文件 | 原因 | 处理 |
+|---|---|---|
+| `package-lock.json` | 上游新增依赖 `undici`（SSRF 防护改用自带 dispatcher） | 取上游版本，`npm install` 重新对齐 |
+| `src/components/live-channel-list.tsx` | 上游把分组标签条重做成**纵向折叠手风琴**（a764769 / ba69f87），与本地"并排标签条"补丁正面冲突 | 取上游实现、删除本地标签条。上游方案同样满足"全部分组一次可见"，且额外支持键盘导航与虚拟滚动，本地补丁正式退役 |
+| `src/components/live-player.tsx` | 两侧都在播放器销毁的 cleanup 里加语句 | 两边都保留：`volumeBoostRef.dispose()` + `switchSourceRef.current = null` |
+
+升级后上游带来的主要新能力（无需额外配置，已生效）：片头/中段/片尾标记与自动跳过、倍速跨集保持、音量增强 1.8×（默认关）、移动端布局重做、订阅自定义刷新周期、TVBox 配置导入导出、SSRF 防线加固、豆瓣推荐栏目自定义与滚动加载。
+
+**升级后校验结果**：
+
+| 检查项 | 结果 |
+|---|---|
+| `npm run build` | ✅ 通过（20 个静态页，首屏共享 103 kB） |
+| `npm run typecheck` | ✅ 0 错误 |
+| `npm run lint` | ✅ 0 错误（`live-player.tsx` 有 2 条 unused eslint-disable 警告） |
+| `npm test` | ⚠️ 678 通过 / **1 失败**：`src/app/api/search/route.test.ts` 断言"未设密码时搜索返回 503"，与本地"无密码全开放"补丁（§2.1）冲突，属预期差异，勿按上游断言改回 |
+| `/api/status` | ✅ `passwordRequired=false`、`verified=true`、`version=2.24.3`、点播源 8、直播源 2 |
+| 首页 / 直播页 | ✅ 均 200 |
+| 直播源解析 | ✅ `cntv-v4.m3u` 368 频道、6 分组（地方/电影/剧集/卫视/央视/专题） |
+| 客户端中断压测 | ✅ `stress_abort_test.py` 全通过（20 轮 m3u8 中断 + 并发中断，服务全程存活）→ §2.4 补丁在 undici 新链路上依然有效 |
+| 免登录搜索 | ✅ 接口 200（无 401/503）。**但 8 个采集站当前在本机网络被 DNS 污染**（`ffzyapi.com`/`bfzyapi.com` 等解析到 Facebook/Twitter 段 IP，TCP 443 不通），返回 0 结果属网络侧问题，与本次升级无关 |
+
+升级前完整备份：`C:\Hack APP\LibreTV-backup-20261212\`（源码 + `.env` + 脚本 + m3u，约 0.36 MB），git 侧另有分支 `backup-before-update-20261212` 指向升级前状态。
+
 ---
 
 ## 3. `.env` 配置（已被 .gitignore 排除，pull 不影响）
@@ -228,8 +256,8 @@ git status                      # 确认干净；若 3 个源码补丁文件被�
 
 按顺序处理：
 
-1. **3 个源码补丁文件**（`src/lib/api-guard.ts`、`src/app/api/status/route.ts`、`src/components/auth.tsx`）：
-   - rebase 无冲突：检查 §2 中 3 处补丁是否仍生效（读文件或 `git log -p`），被上游改没就重新应用；
+1. **7 处源码补丁文件**（免登录 3 个 + 流代理防崩溃 2 个 + 画中画 1 个；分组标签条补丁已于 2.24.3 退役）：
+   - rebase 无冲突：检查 §2 中补丁是否仍生效（读文件或 `git log -p`），被上游改没就重新应用；
    - rebase 有冲突：以上游新版为准解决冲突，再按 §2 重新打补丁，`git rebase --continue` 后重新 `git push fork main`。
 2. **`.env`、`intl.m3u`、3 个脚本、桌面快捷方式**：均不在版本库或未被跟踪，同步不会动它们，确认仍在即可。
 3. **依赖与构建**（源码有变时）：
@@ -239,8 +267,10 @@ git status                      # 确认干净；若 3 个源码补丁文件被�
    ```
 4. **回归测试**：
    - `http://localhost:8080/api/status` 应返回 `passwordRequired=false, verified=true`，`defaultSources` 8 项、`defaultLiveSources` 2 项；
-   - 首页直接可用（无登录框）；搜索任一关键词有跨源结果；
+   - 首页直接可用（无登录框）；搜索任一关键词有跨源结果（若 8 个采集站域名被 DNS 污染会返回 0 结果，先 `Resolve-DnsName cj.ffzyapi.com` 确认解析是否正常）；
    - 「直播」页两个分组可播放（央视卫视、国际新闻）；
+   - `python stress_abort_test.py` 全通过（验证 §2.4 防崩溃补丁）；
+   - `npm test` 预期 1 例失败（`search/route.test.ts` 的 503 断言），属免登录补丁的预期差异；
    - 双击桌面快捷方式 → 服务启动+窗口打开；关闭全部窗口 → 服务停止；多开窗口关 1 个服务不停止。
 
 ---
@@ -252,4 +282,4 @@ git status                      # 确认干净；若 3 个源码补丁文件被�
 
 ---
 
-*记录时间：2026-10-20 ｜ 修改人：本地部署（豆包办公）*
+*初版记录：2026-10-20 ｜ 升级到 v2.24.3：2026-12-12 ｜ 修改人：本地部署（豆包办公）*
