@@ -6,6 +6,7 @@ import { ToastProvider } from './toast';
 import { AuthProvider } from './auth';
 import { ThemeProvider } from './theme';
 import { GlobalDownloadManager } from './download-manager';
+import { HandoffBanner } from './handoff-banner';
 import { useAppStore, hydrateLiveProbeResults } from '@/lib/store';
 import { api, STATUS_QUERY_KEY } from '@/lib/client-api';
 import { applyEnvPresets } from '@/lib/subscription-sync';
@@ -50,6 +51,8 @@ export function Providers({ children }: { children: ReactNode }) {
           {/* 全站常驻：下载事件监听（enqueueDownload）依赖它存在——
               挂在 Header 里会让 /watch 等不渲染 Header 的页面派发的事件凭空丢失 */}
           <GlobalDownloadManager />
+          {/* 全站常驻：手机 → 电脑（或反向）的续播提示条，任意页面都能弹 */}
+          <HandoffBanner />
           <AuthProvider>{children}</AuthProvider>
         </ToastProvider>
       </ThemeProvider>

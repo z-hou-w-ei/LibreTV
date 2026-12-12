@@ -41,6 +41,7 @@ import {
   db,
 } from '@/lib/db';
 import { cn, formatTime } from '@/lib/utils';
+import { detectHandoffDeviceLabel, readHandoffDeviceId } from '@/lib/handoff';
 
 /**
  * 播放页（唯一入口，替代旧版 watch.html → player.html 跳转链）。
@@ -108,6 +109,8 @@ function WatchContent() {
   const source = resolveSource(store, sourceKey, {
     url: searchParams.get('sourceUrl') || undefined,
     detail: searchParams.get('detail') || undefined,
+    // 流转过来的链接带着源名：另一台设备没这个源自建项时，标题栏也能显示正确名字
+    name: searchParams.get('sourceName') || undefined,
   });
 
   // 详情查询：无 id（纯直连链接分享）时跳过
@@ -261,6 +264,43 @@ function WatchContent() {
     return () => document.removeEventListener('keydown', handler);
   }, [currentIndex, episodes.length, goEpisode]);
 
+  // 流转：把片名 + 播放地址 + 当前进度交给服务端，另一台设备打开任意 LibreTV 页面即可接续
+  const handleHandoff = useCallback(async () => {
+    if (!currentUrl) return;
+    const playerApi = playerApiRef.current;
+    const position = playerApi?.getCurrentTime() ?? 0;
+    const duration = playerApi?.getDuration() ?? 0;
+    try {
+      const res = await fetch('/api/handoff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: readHandoffDeviceId(),
+          deviceLabel: detectHandoffDeviceLabel(),
+          title: videoTitle,
+          sourceKey,
+          // 自定义源可能只存在本机 localStorage：把地址一并带上，另一台设备才能解析
+          sourceUrl: source?.url,
+          sourceDetail: source?.detail,
+          sourceName: source?.name,
+          vodId,
+          index: currentIndex,
+          url: currentUrl,
+          position,
+          duration,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // 本机停住：否则两边同时播，进度会越走越远，交接时间点就对不上了
+      playerApi?.pause();
+      toast(`已流转：在另一台设备打开 LibreTV，点提示条即可从 ${formatTime(position)} 继续`, 'success', {
+        duration: 5000,
+      });
+    } catch {
+      toast('流转失败，请稍后重试', 'error');
+    }
+  }, [currentUrl, videoTitle, sourceKey, source, vodId, currentIndex, toast]);
+
   const orderedEpisodes = reversed ? [...episodes].map((_, i) => episodes.length - 1 - i) : episodes.map((_, i) => i);
 
   if (!verified) {
@@ -299,6 +339,15 @@ function WatchContent() {
             </p>
           </div>
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              className="btn-ghost btn-sm"
+              onClick={() => void handleHandoff()}
+              title="把当前进度交给同一局域网的另一台设备（手机 ↔ 电脑）"
+            >
+              <Icon name="cast" className="w-4 h-4 sm:hidden" />
+              <span className="hidden sm:inline">流转到其他设备</span>
+              <span className="sr-only sm:hidden">流转到其他设备</span>
+            </button>
             <button
               className="btn-ghost btn-sm"
               onClick={() => {

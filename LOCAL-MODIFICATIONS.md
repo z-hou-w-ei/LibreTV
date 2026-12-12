@@ -19,6 +19,12 @@
 | `src/app/api/live/probe/route.ts` | 源码补丁 | 直播测活 m3u8 读取防崩溃 | ⚠️ 可能冲突，需重新应用 |
 | `src/components/live-channel-list.tsx` | 源码补丁 | ~~直播分组标签条改为自动换行（保留并排标签条）~~ **上游 2.23.x 已改为纵向折叠手风琴（分组全列表可见、可键盘导航、虚拟滚动），效果等价且更好，本地补丁在 2.24.3 升级时移除** | ✅ 已由上游实现，无需再打 |
 | `src/components/live-player.tsx` | 源码补丁 | 直播换台复用同一 video 元素切换源、不重建播放器（保持 Edge 画中画不暂停，详见 §2.5） | ⚠️ 可能冲突，需重新应用 |
+| `src/lib/handoff.ts` | 新增文件 | 设备间「流转」类型 + 设备标识/名称探测 + 续播链接拼装（详见 §4.5） | ✅ 上游无此文件，保留 |
+| `src/app/api/handoff/route.ts` | 新增路由 | 流转状态交换接口（内存态，`push`/`claim`/`cancel`） | ✅ 上游无此路由，保留 |
+| `src/components/handoff-banner.tsx` | 新增组件 | 全站常驻续播提示条（4 秒轮询） | ✅ 上游无此组件，保留 |
+| `src/components/providers.tsx` | 源码补丁 | 挂载 `<HandoffBanner />` | ⚠️ 可能冲突，需重新应用 |
+| `src/components/icon.tsx` | 源码补丁 | 新增 `cast` 图标 | ⚠️ 可能冲突，需重新应用 |
+| `src/app/watch/page.tsx` | 源码补丁 | 顶栏「流转到其他设备」按钮 + 支持 `sourceName` 参数 | ⚠️ 可能冲突，需重新应用 |
 | `stress_abort_test.py` | 新增文件 | 客户端中断回归压测脚本 | ✅ 未跟踪文件，保留 |
 | `.env` | 本地配置 | 免登录 + 8 点播源 + 2 直播源 + 超时参数 | ✅ 已被 `.gitignore` 排除，不受影响 |
 | `public/intl.m3u` | 新增文件 | 本地国际精选直播源（6 频道） | ✅ 未跟踪文件，保留 |
@@ -283,6 +289,46 @@ $s   = 'C:\Hack APP\LibreTV\tray-LibreTV.ps1'
 
 > ⚠️ 三个新文件的编码是硬约束：`tray-LibreTV.ps1` 必须 **UTF-8 带 BOM + CRLF**（PS 5.1 否则按 GBK 解析中文报语法错）；`.bat` / `.vbs` 必须 **GBK(936) + CRLF**（中文注释不乱码）。改动后用
 > `[System.Management.Automation.Language.Parser]::ParseFile()` 校验 errors=0 再上线。
+
+---
+
+### 4.5 设备间「流转」续播（2026-12-12 追加）
+
+**用途**：手机看一半想换到电脑（或反向），不用记进度、不用手动找片源——点一下「流转到其他设备」，另一台设备上打开的 LibreTV 会弹出提示条，点一下就从同一秒接着播。
+
+**交互流程**
+1. 播放页顶栏 → 点 **流转到其他设备**（投屏图标）：把 `片名 + 播放地址 + 源信息 + 当前进度` POST 到服务端，**本机自动暂停**（避免两边进度越走越远）。
+2. 同一台电脑上跑着的 LibreTV 服务里，其他设备（手机/平板/另一台电脑）**任意页面**都会在 ≤4 秒内弹出提示条：「手机正在播放 · 已看 N% / 片名 / 03:12 / 40:00」。
+3. 点 **在这台电脑上继续** → 跳转 `/watch?...&position=195`，播放器按 `position` 精确续播；点「忽略 / 关闭」则这条不再提示。
+
+**新增文件**
+| 文件 | 作用 |
+|---|---|
+| `src/lib/handoff.ts` | `HandoffState` 类型、`HANDOFF_TTL_MS`（30 分钟）、`readHandoffDeviceId()`（localStorage 键 `libretv-handoff-device`，无则生成）、`detectHandoffDeviceLabel()`（UA 判手机/平板/电脑）、`buildHandoffWatchPath()`（拼 `/watch` + `position`） |
+| `src/app/api/handoff/route.ts` | `GET ?deviceId=` 取待续播状态；`POST {action: push｜claim｜cancel}`；内存态 `latest` + `claimed` Set；带 `guardRequest` 与 `Cache-Control: no-store` |
+| `src/components/handoff-banner.tsx` | 全站常驻提示条，4 秒轮询 + 页面回到前台立即补一次 |
+
+**改动文件**
+- `src/components/providers.tsx`：在 `<GlobalDownloadManager />` 旁挂 `<HandoffBanner />`（`/watch` 不渲染 Header，必须挂在 Providers 层才全站生效）。
+- `src/components/icon.tsx`：`IconName` 加 `cast`，`PATHS` 加投屏图标。
+- `src/app/watch/page.tsx`：顶栏加「流转到其他设备」（移动端只显图标 + `sr-only` 文案）；`resolveSource` 调用补 `name: searchParams.get('sourceName')`。
+
+**设计取舍（改代码前必看）**
+- **状态只存内存**：单进程场景够用，服务重启丢一条待续播记录，不影响播放本身。要跨重启保留就得落盘或上 Redis，没必要。
+- **全局只保留最近一条**：避免多设备同时被提示、互相打架。
+- **必须把源信息一起带上**（`sourceUrl` / `sourceDetail` / `sourceName`）：两台设备的 localStorage 里自定义源不一致，只传 `sourceKey` 会让对方报「点播源不存在」。`resolveSource(store, key, {url, detail, name})` 支持用 fallback 造临时源，正好吃这三个参数。
+- **优先 URL `position`**：`getRestorePosition()` 的优先级就是 URL `position` > IndexedDB 记录，所以流转不需要改播放器内核。
+- **有效期 30 分钟**：`HANDOFF_TTL_MS`，过期后提示条自动消失，不会第二天开机突然弹出来。
+- **`claimed` Set 上限 200**：超过就整体 `clear()`，防止长时间运行内存缓慢增长。
+
+**实测记录（2026-12-12，本机）**
+```powershell
+# push → 发起方看不到、对方能看到且进度取整
+Invoke-RestMethod http://localhost:8080/api/handoff -Method Post -ContentType 'application/json' `
+  -Body '{"deviceId":"dev-phone","deviceLabel":"手机","title":"测试片","url":"http://x/1.m3u8","position":125.7,"duration":2400}'
+# → ok=True；GET ?deviceId=dev-phone 返回 state:null；GET ?deviceId=dev-pc 返回 position=125
+# claim 之后两边都返回空，说明不会被反复提示
+```
 
 ---
 
