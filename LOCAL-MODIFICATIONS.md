@@ -25,7 +25,10 @@
 | `start-LibreTV.ps1` | 新增脚本 | 自动启动服务 → 开 Edge 窗口 → 全窗关闭才停服；**相对路径 + 优先用目录内捆绑 node.exe**（便携分发，详见 §2.6） | ✅ 未跟踪文件，保留 |
 | `LibreTV.bat` | 新增脚本 | 桌面双击入口（隐藏窗口运行 ps1，相对路径） | ✅ 未跟踪文件，保留 |
 | `stop-service.bat` | 新增脚本 | 手动停止服务（备用） | ✅ 未跟踪文件，保留 |
-| 桌面 `LibreTV.lnk` | 系统快捷方式 | 指向 `LibreTV.bat`，图标 `public/favicon.ico` | ✅ 位于桌面，不受影响 |
+| `tray-LibreTV.ps1` | 新增脚本 | **系统托盘常驻启动器**：托盘图标 + 右键菜单（打开 / 复制手机地址 / 开机自启开关 / 重启服务 / 看日志 / 退出），内置看门狗每 10 秒探活，详见 §4.4 | ✅ 未跟踪文件，保留 |
+| `LibreTV-Tray.bat` | 新增脚本 | 托盘入口（GBK 编码，调 `wscript.exe` 拉起 vbs） | ✅ 未跟踪文件，保留 |
+| `tray-LibreTV.vbs` | 新增脚本 | 无窗口拉起 `tray-LibreTV.ps1`（`WindowStyle Hidden`） | ✅ 未跟踪文件，保留 |
+| 桌面 `LibreTV.lnk` | 系统快捷方式 | 指向 `wscript.exe "…\tray-LibreTV.vbs"`，图标 `public/favicon.ico`，双击无黑框、直接进托盘 | ✅ 位于桌面，不受影响 |
 | `.next/`（构建产物） | 生成 | `npm run build` 产出 | ✅ 已被 `.gitignore` 排除 |
 
 ---
@@ -231,12 +234,55 @@ curl.exe -sk -o "C:\Hack APP\LibreTV\public\cntv-v4.m3u" "https://raw.githubuser
   > ⚠️ 脚本必须保持 **纯 ASCII 内容**（PowerShell 5.1 对无 BOM 的 UTF-8 中文按 GBK 解析会直接报语法错误）。
 - **`stop-service.bat`** —— 手动停止服务（备用）：按 8080 监听 PID `Stop-Process -Force`。
 
-### 4.3 桌面快捷方式
+### 4.3 桌面快捷方式（已改为托盘入口）
 
 `C:\Users\Administrator\Desktop\LibreTV.lnk`：
-- Target：`C:\Hack APP\LibreTV\LibreTV.bat`
+- Target：`C:\Windows\System32\wscript.exe`
+- Arguments：`"C:\Hack APP\LibreTV\tray-LibreTV.vbs"`
 - WorkingDirectory：`C:\Hack APP\LibreTV`
 - Icon：`C:\Hack APP\LibreTV\public\favicon.ico`
+
+> 走 `wscript.exe → vbs → powershell -WindowStyle Hidden` 这条链，双击时**不会闪黑框**，直接落进托盘。
+> 旧的窗口版入口 `LibreTV.bat` 保留作备用（想要「一开就是 Edge 窗口、关窗即停服」的旧行为时用它）。
+
+### 4.4 系统托盘常驻 + 开机自启（2026-12-12 追加）
+
+**用途**：把 LibreTV 变成后台常驻服务，不用一直挂着 Edge 窗口；手机在同局域网随时可访问。
+
+**文件三件套**
+| 文件 | 作用 |
+|---|---|
+| `LibreTV-Tray.bat` | 唯一入口（桌面快捷方式与开机自启都指向它），仅调 `wscript.exe tray-LibreTV.vbs` |
+| `tray-LibreTV.vbs` | `WScript.Shell.Run` + windowStyle `0`，无窗口拉起 ps1 |
+| `tray-LibreTV.ps1` | 真正的托盘程序（WinForms `NotifyIcon` + `ContextMenuStrip`），UTF-8 **带 BOM** + CRLF |
+
+**托盘右键菜单**
+| 菜单项 | 行为 |
+|---|---|
+| 打开 LibreTV | 默认浏览器打开 `http://localhost:8080` |
+| 复制手机访问地址 | 把 `http://<本机局域网IP>:8080` 写进剪贴板（托盘气泡里也会显示该地址） |
+| 设置 ▸ 开机自动启动 | 勾选即写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下值名 `LibreTV`，值 `"C:\Hack APP\LibreTV\LibreTV-Tray.bat"`；取消勾选即删除该值。**当前用户级，不需要管理员** |
+| 重启服务 | 停掉 8080 上的 node 再重新拉起 |
+| 查看运行日志 | 用记事本打开 `tray.log` |
+| 退出（停止服务） | 销毁托盘图标 + 停掉 node |
+
+**关键实现**
+- **单实例**：`Local\LibreTVTray` 互斥体，重复双击直接退出（不会出现两个图标）。
+- **看门狗**：`DoEvents` 200 ms 消息循环，每 10 秒 `Get-NetTCPConnection -LocalPort 8080 -State Listen` 探活，掉线自动重启，连续 3 次失败弹气泡提示。
+- **node 定位顺序**：`安装目录\node.exe`（便携包）→ `%ProgramFiles%\nodejs\node.exe` → `PATH` 里的 `node`。**必须显式优先系统 node，否则在受限 PATH 下可能抓到别的运行时**。
+- **日志**：`tray.log`（启动/停止/自启开关/看门狗重启都留痕）。
+
+**命令行模式（便于脚本或排查，不开托盘）**
+```powershell
+$ps  = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+$s   = 'C:\Hack APP\LibreTV\tray-LibreTV.ps1'
+& $ps -NoProfile -ExecutionPolicy Bypass -File $s -Status            # Port8080=<pid>  AutoStart=On/Off  LanUrl=<地址>
+& $ps -NoProfile -ExecutionPolicy Bypass -File $s -AutoStart On      # 开启开机自启（另有 Off / Query）
+& $ps -NoProfile -ExecutionPolicy Bypass -File $s -Stop              # 结束托盘 + 停止服务
+```
+
+> ⚠️ 三个新文件的编码是硬约束：`tray-LibreTV.ps1` 必须 **UTF-8 带 BOM + CRLF**（PS 5.1 否则按 GBK 解析中文报语法错）；`.bat` / `.vbs` 必须 **GBK(936) + CRLF**（中文注释不乱码）。改动后用
+> `[System.Management.Automation.Language.Parser]::ParseFile()` 校验 errors=0 再上线。
 
 ---
 
@@ -282,4 +328,4 @@ git status                      # 确认干净；若 3 个源码补丁文件被�
 
 ---
 
-*初版记录：2026-10-20 ｜ 升级到 v2.24.3：2026-12-12 ｜ 修改人：本地部署（豆包办公）*
+*初版记录：2026-10-20 ｜ 升级到 v2.24.3：2026-12-12 ｜ 托盘常驻 + 开机自启：2026-12-12 ｜ 修改人：本地部署（豆包办公）*
