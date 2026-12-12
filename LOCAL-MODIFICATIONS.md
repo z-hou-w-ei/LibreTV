@@ -25,6 +25,7 @@
 | `src/components/providers.tsx` | 源码补丁 | 挂载 `<HandoffBanner />` | ⚠️ 可能冲突，需重新应用 |
 | `src/components/icon.tsx` | 源码补丁 | 新增 `cast` 图标 | ⚠️ 可能冲突，需重新应用 |
 | `src/app/watch/page.tsx` | 源码补丁 | 顶栏「流转到其他设备」按钮 + 支持 `sourceName` 参数 | ⚠️ 可能冲突，需重新应用 |
+| `src/app/api/search/route.test.ts` | 测试补丁 | 断言从「未配置密码返回 503」改为 200，与免登录补丁对齐（否则 CI 必红，详见 §2.1 末尾） | ⚠️ 可能冲突，需重新应用 |
 | `stress_abort_test.py` | 新增文件 | 客户端中断回归压测脚本 | ✅ 未跟踪文件，保留 |
 | `.env` | 本地配置 | 免登录 + 8 点播源 + 2 直播源 + 超时参数 | ✅ 已被 `.gitignore` 排除，不受影响 |
 | `public/intl.m3u` | 新增文件 | 本地国际精选直播源（6 频道） | ✅ 未跟踪文件，保留 |
@@ -56,6 +57,8 @@ export function guardRequest(req: Request): NextResponse | null {
   return null;
 }
 ```
+
+**连带影响：上游有 1 条测试会因此必红**（`src/app/api/search/route.test.ts` 里「未配置密码返回 503」那条），所以同目录的测试断言也一并改成 200 并注明原因。不这么改的话 GitHub Actions 每次 push 都会 `All jobs have failed`（Node 22/24/26 三个矩阵全红，失败步骤只有 `Unit tests`），真正的回归反而被噪声盖住。
 
 ### 2.2 `src/app/api/status/route.ts` — 状态接口始终已验证
 

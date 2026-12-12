@@ -193,13 +193,15 @@ describe('POST /api/search', () => {
     expect(await fresh.json()).toEqual({ list: [], failures: [] });
   });
 
-  it('未登录返回 401，未配置密码返回 503', async () => {
+  // 本地免登录补丁（见 LOCAL-MODIFICATIONS.md §2.1）：未配置密码时 API 完全放开，
+  // 上游这条「未配置密码返回 503」的守卫已被有意取消，所以这里断言放行。
+  it('未登录返回 401；未配置密码时放行（本地免登录补丁）', async () => {
     vi.stubGlobal('fetch', vi.fn());
     const saved = process.env.PASSWORD;
     delete process.env.PASSWORD;
     try {
       const noPassword = await POST(makeRequest({ wd: 'x', sources: SOURCES }));
-      expect(noPassword.status).toBe(503);
+      expect(noPassword.status).toBe(200);
     } finally {
       process.env.PASSWORD = saved;
     }
